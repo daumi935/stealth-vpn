@@ -1,0 +1,19 @@
+# Android & Gradle build outputs
+.gradle/
+**/build/
+local.properties
+.cxx/
+captures/
+*.iml
+
+# Android Studio / IntelliJ
+.idea/
+*.jks
+*.keystore
+
+# Compiled APKs in root (distributed via GitHub Releases)
+/*.apk
+
+# OS files
+.DS_Store
+Thumbs.db
