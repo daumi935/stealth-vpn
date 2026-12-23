@@ -12,6 +12,8 @@ import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.IpPrefix
 import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -95,6 +97,8 @@ class StealthVpnService : VpnService() {
     @Volatile
     private var lastNetwork: Network? = null
     private var netChangeJob: Job? = null
+    @Volatile
+    private var engineStartedAtMs: Long = 0L
     private var netCallback: ConnectivityManager.NetworkCallback? = null
 
     private val screenReceiver = object : BroadcastReceiver() {
@@ -111,13 +115,21 @@ class StealthVpnService : VpnService() {
             })
         }
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        // Só redes FÍSICAS (Wi-Fi/4G). Nunca a própria VPN — senão o motor reinicia em loop.
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
+                val caps = cm.getNetworkCapabilities(network)
+                if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
                 val prev = lastNetwork
                 lastNetwork = network
                 runCatching { setUnderlyingNetworks(arrayOf(network)) }
-                if (prev != null && prev != network && running.get()) {
-                    appendLog("Rede mudou; reconectando motor...")
+                val engineAgeMs = System.currentTimeMillis() - engineStartedAtMs
+                if (prev != null && prev != network && running.get() && engineAgeMs > 5000L) {
+                    appendLog("Rede física mudou; reconectando motor...")
                     netChangeJob?.cancel()
                     netChangeJob = serviceScope.launch {
                         delay(1500L)
@@ -127,9 +139,15 @@ class StealthVpnService : VpnService() {
                     }
                 }
             }
+
+            override fun onLost(network: Network) {
+                if (network == lastNetwork) {
+                    runCatching { setUnderlyingNetworks(null) }
+                }
+            }
         }
         netCallback = cb
-        runCatching { cm.registerDefaultNetworkCallback(cb) }
+        runCatching { cm.requestNetwork(request, cb) }
     }
 
     private fun unregisterNetworkWatchers() {
@@ -187,6 +205,7 @@ class StealthVpnService : VpnService() {
     }
 
     private fun startLocalEngine(config: ServerlessConfig) {
+        engineStartedAtMs = System.currentTimeMillis()
         activeSessionJob?.cancel()
         teardownResources()
 
