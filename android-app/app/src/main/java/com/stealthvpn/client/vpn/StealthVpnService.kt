@@ -7,7 +7,11 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
+import android.net.ConnectivityManager
 import android.net.IpPrefix
+import android.net.Network
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -86,9 +90,60 @@ class StealthVpnService : VpnService() {
     private val bytesOutCounter = AtomicLong(0L)
     private val recentUnlockedDomains = ConcurrentLinkedDeque<String>()
 
+    @Volatile
+    private var screenOn: Boolean = true
+    @Volatile
+    private var lastNetwork: Network? = null
+    private var netChangeJob: Job? = null
+    private var netCallback: ConnectivityManager.NetworkCallback? = null
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            screenOn = intent?.action != Intent.ACTION_SCREEN_OFF
+        }
+    }
+
+    private fun registerNetworkWatchers() {
+        runCatching {
+            registerReceiver(screenReceiver, IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_SCREEN_OFF)
+            })
+        }
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                val prev = lastNetwork
+                lastNetwork = network
+                runCatching { setUnderlyingNetworks(arrayOf(network)) }
+                if (prev != null && prev != network && running.get()) {
+                    appendLog("Rede mudou; reconectando motor...")
+                    netChangeJob?.cancel()
+                    netChangeJob = serviceScope.launch {
+                        delay(1500L)
+                        if (running.get()) {
+                            startLocalEngine(ConfigRepository(applicationContext).loadConfig())
+                        }
+                    }
+                }
+            }
+        }
+        netCallback = cb
+        runCatching { cm.registerDefaultNetworkCallback(cb) }
+    }
+
+    private fun unregisterNetworkWatchers() {
+        runCatching { unregisterReceiver(screenReceiver) }
+        netCallback?.let { c ->
+            runCatching { (getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(c) }
+        }
+        netCallback = null
+    }
+
     override fun onCreate() {
         super.onCreate()
         ensureNotificationChannel()
+        registerNetworkWatchers()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -124,6 +179,7 @@ class StealthVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        unregisterNetworkWatchers()
         running.set(false)
         teardownResources()
         serviceScope.cancel()
@@ -269,7 +325,7 @@ class StealthVpnService : VpnService() {
                     var tick = 0
 
                     while (isActive && running.get()) {
-                        delay(1000L)
+                        delay(if (screenOn) 1000L else 5000L)
                         val nowMs = System.currentTimeMillis()
                         val elapsedMs = (nowMs - prevTimeMs).coerceAtLeast(1L)
                         val curIn = bytesInCounter.get()
@@ -299,7 +355,7 @@ class StealthVpnService : VpnService() {
 
                         // Atualiza a notificação discreta a cada 3s com velocidade em tempo real
                         tick++
-                        if (tick % 3 == 0 && running.get()) {
+                        if (screenOn && tick % 3 == 0 && running.get()) {
                             updateNotification(
                                 "↓ ${formatRate(dlBps)} • ↑ ${formatRate(ulBps)} • SNI: ${dpiFragmentedCounter.get()} • DNS: ${dnsQueriesCounter.get()}"
                             )
