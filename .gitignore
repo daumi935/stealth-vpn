@@ -11,7 +11,7 @@ captures/
 *.jks
 *.keystore
 
-# Compiled APKs in root (distributed via GitHub Releases)
+# Compiled scratch APKs in root (official APK lives in releases/)
 /*.apk
 
 # OS files

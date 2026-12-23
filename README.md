@@ -2,7 +2,7 @@
 
 Aplicativo Android nativo (**Kotlin + `android.net.VpnService` + Jetpack Compose Material 3**) que contorna bloqueios de DNS, filtros de SNI e inspeção profunda de pacotes (**DPI**) em redes Wi-Fi **100% localmente dentro do celular**, sem precisar alugar VPS, criar conta ou usar servidores intermediários.
 
-[![Download APK v3.0.0](https://img.shields.io/badge/Download_APK-v3.0.0_Turbo-10B981?style=for-the-badge&logo=android)](../../releases/latest)
+[![Download APK v3.0.0](https://img.shields.io/badge/Download_APK-v3.0.0_Turbo-10B981?style=for-the-badge&logo=android)](https://github.com/daumi935/stealth-vpn/raw/main/releases/StealthVPN-v3.0-Turbo.apk)
 
 ---
 
